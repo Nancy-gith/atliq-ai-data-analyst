@@ -318,3 +318,69 @@ My learning and interview log. One section per step. Old entries are never delet
 
 9. **What is "fail closed"?**
    When the check is unsure (e.g. an unclosed quote), it blocks instead of allowing. For security, a false block is better than a missed attack.
+
+---
+
+## Step 6: Streamlit UI
+
+### What we built
+- A web page (`app.py`) where you type a business question, click **Ask**, and see the generated SQL and the result table.
+- A sidebar with 5 example questions. Clicking one fills the question box.
+- Friendly messages for blocked queries, errors, "cannot answer" and empty results. The last answer stays on screen.
+
+### Why we built it this way
+- **What Streamlit is.** A Python library that turns a normal script into a web app. No HTML, CSS or JavaScript needed. Each `st.something()` call draws one element on the page (title, text box, button, table).
+- **How Streamlit runs.** On every click or input, Streamlit re-runs the whole `app.py` from top to bottom. This is simple to reason about, but normal variables are reset on every run.
+- **`st.session_state`.** A dictionary that survives those re-runs. We store:
+  - `question`: the text in the box, linked to the text input by `key="question"`.
+  - `result`: the last answer, so it stays on screen when you click something else (e.g. open the SQL expander) instead of disappearing.
+- **Example buttons use a callback (`on_click`).** A callback runs *before* the page is redrawn, so it can safely change `session_state.question` and the text box shows the new value. Changing a widget's value *after* it is drawn gives a Streamlit error.
+- **`st.form`.** Groups the text box and the Ask button, so pressing Enter also submits, and typing does not re-run the app on every keystroke.
+- **Separation of concerns.** The UI calls **one** function, `answer_question()`, and only displays its result dict. It knows nothing about SQL, Gemini, guardrails or retries:
+  - Each part has one job: `db.py` connects, `llm.py` talks to Gemini, `guardrails.py` checks safety, `pipeline.py` combines them, `app.py` shows the result.
+  - The UI can be swapped (e.g. to an API or chatbot) without touching the logic, and the logic can be tested without a browser.
+  - Safety cannot be skipped by mistake: the UI has no way to run SQL except through the pipeline, which always checks the guardrails.
+- **Friendly errors, details hidden.** Users see a simple message. Technical details go in an "Error details" expander for debugging. A blocked query gets a fixed message ("This app is read-only…"), so the blocking rules are not explained to someone probing them.
+
+### Files changed
+| File | Action |
+|---|---|
+| `app.py` | Rewritten – full UI (title, sidebar examples, form, spinner, SQL expander, result table, messages) |
+| `PROJECT_JOURNAL.md` | Added this Step 6 section |
+
+### Changes and reasons
+- **`use_container_width=True` → `width="stretch"`.** Why: Streamlit 1.65 printed a deprecation warning saying the old argument will be removed. Learned: read warnings in the logs; libraries tell you in advance what will break.
+
+### Problems I hit and how I fixed them
+- **Testing without a browser.** Used Streamlit's `AppTest` to load the app, click an example button and click Ask in code. Checked: no exceptions, the SQL and the 5-row table appear, and the answer is still shown after a re-run (`session_state` works).
+- **The test clicked the wrong button at first.** Inside the app, the form's Ask button is listed before the sidebar buttons, so "last button" was a sidebar example. Fixed by finding the button by its label.
+- **First app test timed out at 120 s.** A question takes ~22 s (Gemini + a query over the large sales table), and one call took much longer. Raised the test timeout to 300 s. Note for later: speed is worth improving (caching answers, or a faster query).
+- **Same question, two different answers (important finding).** "Top 5 customers by gross sales in FY2021" sometimes returned **Amazon** first (224M) and sometimes **Leader** (48.7M). Cause: in `dim_customer`, one customer (e.g. Amazon) has a different `customer_code` in each market. Grouping by **name** adds up all of Amazon worldwide; grouping by **customer_code** splits it per market. Both are valid SQL, so the question is ambiguous. Lesson: temperature 0 does not guarantee the same answer when the business meaning is unclear. The fix is a clear **business rule** in the prompt (e.g. "a customer means `dim_customer.customer`; group by name unless the question mentions markets"), not more retries. Not changed yet: logged for a future step.
+
+### Likely interview questions
+1. **What is Streamlit and why use it?**
+   A Python library to build web apps from a script, with no front-end code. It is ideal for data apps and quick demos.
+
+2. **How does Streamlit run your code?**
+   It re-runs the whole script from top to bottom on every user interaction, then redraws the page.
+
+3. **What is `st.session_state` and why do you need it?**
+   A dictionary that keeps values between re-runs. Without it, the answer would disappear on the next click, because every variable is reset on each run.
+
+4. **Why use a callback for the example buttons?**
+   The callback runs before the page is redrawn, so it can safely set the text box value. Setting a widget's value after it is drawn causes an error.
+
+5. **What is separation of concerns?**
+   Splitting the code so each part has one job. Here the UI only displays results and the pipeline does the work, so each can be changed and tested on its own.
+
+6. **Why does the UI call only one pipeline function?**
+   It keeps the UI simple, makes sure the guardrails can never be skipped, and lets us swap the UI later without touching the logic.
+
+7. **Why show a generic message for blocked queries?**
+   Users get a clear message, and someone trying to attack the app learns nothing about which rules to get around.
+
+8. **The same question gave two different answers. Why, and how would you fix it?**
+   The question was ambiguous (customer name vs customer code per market). I would add a business rule to the prompt that defines "customer", and keep example questions and their expected results as test cases.
+
+9. **How did you test the UI?**
+   With Streamlit's `AppTest`, which runs the app in code: click buttons, then check the page for errors, the SQL and the table, without opening a browser.
