@@ -23,6 +23,31 @@ RULES:
 7. Add LIMIT 100 unless the question asks for a single total.
 8. Round money values to 2 decimals with ROUND(x, 2).
 9. Give every computed column a clear alias, e.g. AS total_gross_sales.
+10. "Customer" means the customer NAME. Group by dim_customer.customer (this combines the same
+    customer across all markets). Group by customer_code only if the question asks per market
+    or per customer code.
+11. Speed: if a table has a fiscal_year column (e.g. gross_price), filter on it directly
+    (g.fiscal_year = 2021) instead of computing it from a date. Tables without fiscal_year
+    (e.g. fact_sales_monthly) should be filtered with a plain date range, never a function on date:
+    FY2021 -> s.date >= '2020-09-01' AND s.date < '2021-09-01'.
+12. For trends over time, return one row per month with the month as a date, ordered by date ascending.
+"""
+
+# Turns a small result table into a short summary for a manager.
+# Filled with .format(question=..., data_csv=...).
+SUMMARY_PROMPT = """You are a business analyst writing for a busy manager at AtliQ Hardware.
+
+QUESTION:
+{question}
+
+QUERY RESULT (CSV, may be only the first rows):
+{data_csv}
+
+Write exactly 3 short bullet points in simple business language.
+- Each bullet starts with "- " and is one sentence.
+- Use only numbers that appear in the data. Do not invent facts.
+- Write big numbers in a readable way, e.g. 224.3M or 1.66B.
+Output only the 3 bullets.
 """
 
 

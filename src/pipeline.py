@@ -1,8 +1,8 @@
-"""The full flow: question -> SQL -> safety check -> run (with one self-fix if MySQL errors)."""
+"""The full flow: question -> SQL -> safety check -> run (one self-fix if MySQL errors) -> summary."""
 
 from src.db import run_query
 from src.guardrails import is_safe_sql
-from src.llm import fix_sql, generate_sql
+from src.llm import fix_sql, generate_sql, summarize
 
 
 def short_error(exc):
@@ -13,12 +13,23 @@ def short_error(exc):
     return str(getattr(exc, "orig", exc))
 
 
+def add_summary(result):
+    """Add an executive summary if there is real data. If it fails, skip it quietly."""
+    df = result["dataframe"]
+    if df is None or df.empty or list(df.columns) == ["message"]:
+        return  # nothing worth summarising
+    try:
+        result["summary"] = summarize(result["question"], df)
+    except Exception:
+        result["summary"] = None  # the answer is still useful without a summary
+
+
 def answer_question(question):
     """Answer a question and return a dict:
-    question, sql, dataframe, error, retried (True/False).
+    question, sql, dataframe, error, retried (True/False), summary (list of bullets or None).
     """
     result = {"question": question, "sql": None, "dataframe": None,
-              "error": None, "retried": False}
+              "error": None, "retried": False, "summary": None}
 
     # 1. Ask Gemini for SQL.
     try:
@@ -37,6 +48,7 @@ def answer_question(question):
     # 3. Run it.
     try:
         result["dataframe"] = run_query(sql)
+        add_summary(result)
         return result
     except Exception as exc:
         first_error = short_error(exc)
@@ -58,6 +70,7 @@ def answer_question(question):
 
     try:
         result["dataframe"] = run_query(sql)
+        add_summary(result)
     except Exception as exc:
         result["error"] = f"Query failed after one retry: {short_error(exc)}"
     return result

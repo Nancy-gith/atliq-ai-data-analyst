@@ -384,3 +384,95 @@ My learning and interview log. One section per step. Old entries are never delet
 
 9. **How did you test the UI?**
    With Streamlit's `AppTest`, which runs the app in code: click buttons, then check the page for errors, the SQL and the table, without opening a browser.
+
+---
+
+## Step 7: Output format and summary
+
+### What we built
+- The app now shows each answer in its best format: a **KPI card** (one big number like `1.66B`), a **line chart** (trends), a **bar chart** (categories, biggest first) or a **table**. The raw data is always available under "See data".
+- An **Executive summary**: 3 short bullet points for a manager, written by Gemini from the result table.
+- Two fixes: "customer" now means the customer *name* (Amazon worldwide, not per market), and queries are faster. Repeated questions are instant thanks to caching.
+
+### Why we built it this way
+- **How the format is chosen (`src/formatter.py`):**
+  - `kpi`: 1 row × 1 numeric column (e.g. total gross sales).
+  - `line`: a time column (a real date, or a name with date/month/year/quarter/week/period) + a numeric column, more than 2 rows.
+  - `bar`: a text column + a numeric column, 2 to 30 rows (more bars than that are unreadable).
+  - `table`: everything else.
+  Charts are only used for simple 2-column results; anything more complex stays a table.
+- **Rules instead of the LLM for choosing the chart:**
+  - Free and instant: no extra API call, no waiting, no quota used.
+  - Predictable: the same table always gets the same chart, easy to test and explain.
+  - The decision is simple (count rows, check column types), so code does it perfectly. The LLM is used only where language understanding is needed (writing SQL, writing the summary).
+- **Big numbers made readable.** `human_number()` turns 1,664,639,273 into `1.66B` and 224,256,599 into `224.3M`. Managers read the size, not every digit; the exact value stays in "See data".
+- **The summary sees only up to 30 rows of the *result*, never the raw tables:**
+  - The result is already aggregated by MySQL (e.g. 5 customers with totals), not millions of sales rows.
+  - Privacy: only the small answer leaves our server, the same numbers the user already sees on screen.
+  - Size and cost: 30 rows is a tiny prompt.
+  - Accuracy: the prompt says "use only numbers in the data, do not invent facts", and the numbers were calculated exactly by MySQL. The LLM only *describes* them, it does not *calculate* them.
+  - Note: this is the first time Gemini sees any data values, not just the schema. We limit it to the final, small result on purpose.
+- **Summary is optional.** If it fails (quota, network, bad format), the pipeline skips it quietly. The chart and table are the real answer; the summary is a bonus.
+- **The summary lives in the pipeline, not in the UI.** `answer_question()` now also returns `summary`, so the UI still makes only one back-end call (separation of concerns, Step 6).
+- **The customer-ambiguity fix (from Step 6).** New rule: "customer" means `dim_customer.customer` (the name), which combines the same customer across all markets; use `customer_code` only if the question asks per market. Result: "Top 5 customers" now gives Amazon first (224.3M) every time.
+- **The speed fix:**
+  1. *Filter on `fiscal_year` directly* where a table has it (`g.fiscal_year = 2021` on `gross_price`).
+  2. *Plain date range on the sales table* (`s.date >= '2020-09-01' AND s.date < '2021-09-01'`), never `YEAR(DATE_ADD(date…)) = 2021`. Running a function on every row of a 1.4M-row table is slow, and a plain range can use an index if one is added later. Measured: 20.1 s → 13.4 s, same answer.
+  3. *Caching* (`@st.cache_data`, 1 hour): the same question again returns in 0.2 s, with no Gemini calls and no MySQL query. Failed answers are **not** cached, so a temporary error is not stuck for an hour.
+  4. *Fail fast on Gemini errors:* at most 2 attempts, a maximum 5 s wait and a 60 s timeout, instead of minutes of hidden retries.
+
+### Files changed
+| File | Action |
+|---|---|
+| `src/prompts.py` | Rules 10–12 (customer = name, fiscal_year/date-range speed rule, trend = one row per month); added `SUMMARY_PROMPT` |
+| `src/formatter.py` | Created – `choose_format()`, `human_number()`, `pretty_label()` |
+| `src/llm.py` | Shared `call_gemini()`; added `summarize()`; fail-fast retry/timeout settings |
+| `src/pipeline.py` | Adds `summary` to the result (skipped quietly on failure) |
+| `app.py` | KPI / line / bar / table display, "See data", Executive summary, 1-hour cache, quota-limit message |
+| `PROJECT_JOURNAL.md` | Added this Step 7 section |
+
+### Changes and reasons
+- **Rule 12 (not in the original request):** "for trends, return one row per month, as a date, ordered by date". Why: the line chart needs a real date column in order. Learned: the prompt should ask for data in the shape the UI needs.
+- **`call_gemini()` split out of `ask_gemini()`.** The summary needs Gemini *without* the SQL system prompt (no schema, no SQL rules) and without `clean_sql()`. One general helper, two specific uses.
+- **Retry settings on the Gemini client** (see problems below). Learned: libraries have hidden default behaviour (here, automatic retries) that can make an app look frozen.
+- **A clear message when the AI quota is used up**, instead of the generic "couldn't answer".
+- **Table format is shown directly**, not inside "See data", because the table *is* the answer there.
+
+### Problems I hit and how I fixed them
+- **Found during testing: the database has no indexes.** `fact_sales_monthly` has 1.4M rows and no index at all, so every query scans the whole table. The date-range rule helps (20 s → 13 s). A bigger win would be an index on `date` (and on `product_code`/`customer_code`), but that changes the database, so it is an admin decision, not done here.
+- **Gemini free-tier quota: 20 requests per day for this model.** During testing the quota ran out: Gemini returned `429 RESOURCE_EXHAUSTED`. Each question now uses 2 calls (SQL + summary), so the free tier allows about 10 new questions a day. Caching helps: repeated questions use 0 calls.
+- **One question took 292 s.** Cause: while rate-limited, the Gemini library kept retrying with growing waits. Fixed with `HttpRetryOptions(attempts=2, max_delay=5)` and a 60 s timeout. A quota error now returns in 2.4 s with a clear message.
+- **The segment question showed no summary.** Cause: the quota ran out exactly at the summary call. This proved the "skip quietly" design works: the bar chart still appeared.
+- **A summary for a single number repeats itself.** "Exactly 3 bullets" for one KPI produced filler (e.g. the same total written twice). Possible later improvement: fewer bullets for KPI results.
+- **Test script could not find `src` or `app.py`.** It lived in a temp folder. Fixed by running from the project folder with `PYTHONPATH=.` and giving `AppTest` the full path to `app.py`.
+
+### Likely interview questions
+1. **How does the app decide between a chart and a table?**
+   Simple rules on the result shape: 1×1 number → KPI; time column + number → line; category + number with 2–30 rows → bar; otherwise a table.
+
+2. **Why not let the LLM choose the chart type?**
+   Rules are free, instant and predictable, and the decision only needs column types and row counts. An LLM call would add cost, delay and randomness for no benefit.
+
+3. **Doesn't sending data to the LLM for a summary break your privacy rule?**
+   It sends only the final, aggregated result (max 30 rows) that the user already sees, never raw tables. The numbers are calculated by MySQL; the LLM only describes them.
+
+4. **How do you stop the summary from inventing numbers?**
+   The prompt says to use only numbers present in the data, and the data comes from MySQL. The exact table is also always shown, so users can check.
+
+5. **Why is the summary allowed to fail silently?**
+   It is a nice extra, not the answer. If Gemini fails or the quota runs out, the user still gets the chart and the table.
+
+6. **How did you fix the "top customers" ambiguity?**
+   A business rule in the prompt: "customer" means the customer name, combining all markets. Ambiguity is fixed by defining business terms, not by retrying.
+
+7. **How did you make queries faster?**
+   Filter `fiscal_year` directly where it exists, and use a plain date range instead of a function on the date column (20 s → 13 s). Plus a 1-hour cache: repeated questions take 0.2 s.
+
+8. **Why is `WHERE YEAR(date) = 2021` slower than a date range?**
+   The function must be computed for every row, and it prevents MySQL from using an index on `date`. A plain range (`date >= … AND date < …`) can use an index (it is "sargable").
+
+9. **What does `st.cache_data` do, and why not cache errors?**
+   It stores a function's result for the same input, so repeated questions skip Gemini and MySQL. Errors are not cached because they may be temporary; caching them would keep showing the failure for an hour.
+
+10. **What happened when you hit the API rate limit, and what did you learn?**
+    The free tier allows 20 requests a day. Hidden library retries made the app wait almost 5 minutes. I limited retries and the wait time, and show a clear "limit reached" message. Lesson: plan for quotas, cache results, and fail fast.
