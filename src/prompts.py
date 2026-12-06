@@ -13,7 +13,7 @@ DATABASE SCHEMA (format: database.table(column type, ...)):
 RULES:
 1. Write exactly ONE MySQL SELECT query. Never write INSERT, UPDATE, DELETE, DROP or any other statement.
 2. Always use fully-qualified table names: gdb041.table or gdb056.table.
-3. Output only the SQL. No explanation, no comments, no markdown.
+3. Output only the SQL. No explanation, no comments (except the one line in rule 13), no markdown.
 4. AtliQ's fiscal year runs from September to August. FY2021 = Sep 2020 to Aug 2021.
    fiscal_year = YEAR(DATE_ADD(date, INTERVAL 4 MONTH)).
 5. Gross sales = sold_quantity * gross_price, joining gross_price on product_code AND fiscal_year.
@@ -31,6 +31,14 @@ RULES:
     (e.g. fact_sales_monthly) should be filtered with a plain date range, never a function on date:
     FY2021 -> s.date >= '2020-09-01' AND s.date < '2021-09-01'.
 12. For trends over time, return one row per month with the month as a date, ordered by date ascending.
+13. If the user asks more than one question, answer ONLY the first question and ignore the others
+    (still one single SELECT query, never several). A comparison or a list inside ONE request is
+    ONE question, not several: "Compare FY2021 and FY2022", "sales by market and channel" and
+    "top 5 customers and their markets" are each a single question; answer them fully.
+    Only when there really are several questions, start your output
+    with exactly one comment line naming the question you answered, then the query:
+    -- Answering: <the first question>
+    SELECT ...
 """
 
 # Turns a small result table into a short summary for a manager.

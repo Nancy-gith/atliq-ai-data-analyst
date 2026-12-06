@@ -1,5 +1,7 @@
 """The full flow: question -> SQL -> safety check -> run (one self-fix if MySQL errors) -> summary."""
 
+import re
+
 from src.db import run_query
 from src.guardrails import is_safe_sql
 from src.llm import fix_sql, generate_sql, summarize
@@ -11,6 +13,17 @@ def short_error(exc):
     SQLAlchemy wraps the real MySQL error in exc.orig; that part is the useful one.
     """
     return str(getattr(exc, "orig", exc))
+
+
+def split_answering_line(sql):
+    """Take out the optional first line "-- Answering: <question>" (prompt rule 13).
+
+    Returns (sql_without_that_line, answered_question or None).
+    """
+    match = re.match(r"\s*--\s*Answering:\s*(.+?)\s*(?:\n|$)", sql, re.IGNORECASE)
+    if not match:
+        return sql, None
+    return sql[match.end():].strip(), match.group(1)
 
 
 def has_real_data(df):
@@ -35,12 +48,13 @@ def add_summary(result):
 
 def answer_question(question, with_summary=False):
     """Answer a question and return a dict:
-    question, sql, dataframe, error, retried (True/False), summary (list of bullets or None).
+    question, sql, dataframe, error, retried (True/False), summary (list of bullets or None),
+    answered_question (the first question, if the user asked several; else None).
 
     with_summary=False (default) uses 1 Gemini call; True adds 1 more for the summary.
     """
     result = {"question": question, "sql": None, "dataframe": None,
-              "error": None, "retried": False, "summary": None}
+              "error": None, "retried": False, "summary": None, "answered_question": None}
 
     # 1. Ask Gemini for SQL.
     try:
@@ -48,6 +62,8 @@ def answer_question(question, with_summary=False):
     except Exception as exc:
         result["error"] = f"Could not generate SQL: {exc}"
         return result
+    # If several questions were asked, Gemini names the one it answered (rule 13).
+    sql, result["answered_question"] = split_answering_line(sql)
     result["sql"] = sql
 
     # 2. Safety check before anything touches the database.
@@ -72,6 +88,9 @@ def answer_question(question, with_summary=False):
     except Exception as exc:
         result["error"] = f"Query failed ({first_error}) and the fix request failed: {exc}"
         return result
+    # The fixed SQL may repeat the "-- Answering:" line: take it out again.
+    sql, answered_again = split_answering_line(sql)
+    result["answered_question"] = result["answered_question"] or answered_again
     result["sql"] = sql
 
     # The fixed SQL is new LLM output, so it is checked again.

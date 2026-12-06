@@ -1,0 +1,25 @@
+# Streamlit theme for AtliQ Business Insights Copilot.
+# One professional blue palette for the whole app (same colours as src/charts.py).
+# Safe to commit (no secrets). Secrets would go in .streamlit/secrets.toml, which is git-ignored.
+
+[theme]
+base = "light"
+primaryColor = "#1b64be"               # buttons, toggle, focus (dark blue: white text stays readable)
+backgroundColor = "#ffffff"            # main page
+secondaryBackgroundColor = "#f4f7fb"   # input boxes, code blocks (very light blue-grey)
+textColor = "#191919"                  # main text
+linkColor = "#1b64be"
+borderColor = "#dde3ea"                # soft borders on cards, expanders, inputs
+showWidgetBorder = true
+baseRadius = "0.6rem"                  # rounded corners everywhere
+buttonRadius = "0.6rem"
+font = "sans serif"
+headingFontWeights = [700, 700, 600, 600, 600, 600]
+dataframeHeaderBackgroundColor = "#eef3f9"
+# Native Streamlit charts (if ever used) get the same blue first.
+chartCategoricalColors = ["#257de0", "#00b894", "#6a4ce2", "#f47230"]
+
+[theme.sidebar]
+backgroundColor = "#f4f7fb"
+secondaryBackgroundColor = "#ffffff"   # buttons/inputs inside the sidebar stand out as white cards
+borderColor = "#dde3ea"

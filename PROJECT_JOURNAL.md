@@ -553,3 +553,215 @@ My learning and interview log. One section per step. Old entries are never delet
 
 10. **The index helped less than expected. Why?**
     The date range covers a large part of the table, and most of the time goes into joins and grouping. Indexes help most when they filter out most rows. Further gains would come from indexes on join columns or a pre-aggregated table.
+
+---
+
+## Step 9: Visual polish
+
+### What we built
+- One consistent look: a professional blue palette, white charts and a Streamlit theme file (`.streamlit/config.toml`).
+- Better charts: the question as the title, readable axis labels, money as `$224.3M`, value labels on bars, formatted hover tooltips, automatic horizontal bars for long labels, and a line chart with markers and a "Peak" label.
+- A styled KPI card (label, big `$1.66B`, `FY2021` chip), a header with a short description, icons on the example buttons, the summary in a bordered box, and clearer spacing between sections.
+
+### Why we built it this way
+- **A tested palette, not hand-picked colours.** Blue `#257de0` and teal `#00b894` come from a palette checked by a colour-blindness validator (they stay distinguishable for colour-blind users).
+  - **Blue for every data mark.** Each chart has one series, so one colour. Colour should mean something; a rainbow of bars would suggest categories that don't exist.
+  - **Teal only as a decoration** (the KPI card's side stripe). The validator showed it is too light for text or data on white (contrast 2.5:1, below the 3:1 minimum).
+  - **Darker blue `#1b64be` for buttons**, so white text on it is easy to read.
+- **All styling in one file (`src/charts.py`).** Colours and chart code live in one place, so changing the look later is one edit, and `app.py` stays about *what* to show, not *how* it looks (separation of concerns again).
+- **`theme=None` in `st.plotly_chart`.** Otherwise Streamlit applies its own chart theme on top of ours.
+- **Readable numbers everywhere.**
+  - `format_value()` adds `$` only to money columns: the column name contains sales/price/cost/revenue/amount/profit/spend, and not pct/count/qty. So a product count shows `129`, not `$129`.
+  - Trailing zeros are dropped: `$50M`, not `$50.0M`.
+  - Axis ticks are computed by `nice_ticks()` (round steps like 0, 50M, 100M). Plotly's built-in short format would show billions as "G" (giga), which managers would not understand.
+- **Horizontal bars when labels are long** (more than 12 characters, or more than 8 bars). Long names like "AltiQ Exclusive" or 27 market names would overlap on a vertical chart; horizontal bars give each label its own line. The biggest bar is on top.
+- **Labels: on every bar, but not on every line point.** Bars have few values, and their labels replace the need to read the axis. A line has many points, so labels would clutter it; only the **peak** is labelled, and every point has a hover tooltip.
+- **No legend.** One series per chart, and the title (the question) already says what is shown.
+- **KPI card with the fiscal year.** The FY is read from the question (`FY2021`, or "fiscal year 2021"), so the number is never shown without its period.
+- **Results first, details last.** Order: Answer (chart/card) → Executive summary → "See data" and "Generated SQL" expanders. Managers see the answer first; analysts can still check the data and SQL.
+
+### Files changed
+| File | Action |
+|---|---|
+| `src/charts.py` | Created – palette, `bar_chart()`, `line_chart()`, `nice_ticks()`, `kpi_card_html()` |
+| `src/formatter.py` | Added `is_money()`, `format_value()`, `fiscal_year_from_question()`, `short()`; no more trailing `.0` |
+| `app.py` | New header, icon buttons, KPI card, styled charts, bordered summary box, section order and spacing (no logic changes) |
+| `.streamlit/config.toml` | Created – theme colours (safe to commit; only `secrets.toml` is git-ignored) |
+| `PROJECT_JOURNAL.md` | Added this Step 9 section |
+
+### Changes and reasons
+- **`human_number()` drops trailing zeros** (`50.0M` → `50M`, `372.0K` → `372K`). Why: the first screenshots showed `$50.0M` on every axis tick. Learned: look at real output; tests on numbers alone would not have caught it.
+- **Dollar signs in the summary are escaped.** Why: see the problem below.
+- **The display order changed:** the SQL expander moved below the answer. The logic (pipeline, cache, toggle, guardrails) is unchanged; a re-run of the toggle test gave exactly the same Gemini call counts as Step 8.
+
+### Problems I hit and how I fixed them
+- **Summary text turned into maths.** "Atliq e Store ($139.8M) and AltiQ Exclusive ($117.7M)" was shown in italic formula style, because Streamlit markdown treats text **between two `$` signs** as a LaTeX formula. Fixed by escaping each `$` as `\$` before display. Found only by taking a real screenshot of the page.
+- **How we "looked" at the app without a person.** Charts were saved as HTML and screenshotted with headless Edge. The full Streamlit page needed a real wait for loading (it talks over a live connection), so we drove Chrome through its DevTools protocol, waited, then screenshotted. A preview script pre-loaded one real answer, so **no Gemini quota was used**.
+- **The first page screenshots were just grey boxes.** Streamlit draws placeholder "skeleton" boxes while loading. Fixed by waiting longer (and longer again when a slow MySQL query ran first).
+- **A scripted edit broke `app.py`.** A `\n` inside a generated string became a real line break, giving a syntax error. Caught immediately by `py_compile` and the app test. Learned: compile-check after automated edits.
+- **The app test showed nothing at first.** Inside an `st.form`, the test must type with `text_input.input(...)` and then click the submit button; `set_value().run()` does not submit the form.
+- **The chart background stayed grey after the fix.** The running Streamlit server reloads only `app.py`, not imported modules like `src/charts.py`. A server restart fixed it. Learned: restart Streamlit after changing files in `src/`.
+
+### Likely interview questions
+1. **How did you choose the colours?**
+   From a palette tested for colour-blind safety and contrast. Blue for all data, teal only as decoration (too light for data or text), and a darker blue for buttons so white text is readable.
+
+2. **Why one colour for all bars?**
+   Each chart shows one measure. Different colours would suggest different categories or meaning that isn't there. Colour should encode information, not decorate.
+
+3. **When do you use horizontal bars?**
+   When category labels are long or there are many bars. Horizontal bars give every label room, and sorting biggest-first makes ranking obvious.
+
+4. **Why label every bar but not every point on the line?**
+   Bars have few values, and labels make the exact numbers instant to read. A line has many points; labelling all of them is clutter, so only the peak is labelled and the rest are in hover tooltips.
+
+5. **How do you decide whether to show a `$`?**
+   From the column name: money words like sales, price or cost get a `$`, unless the name says pct, count or quantity. Counts must never look like money.
+
+6. **Why build your own axis ticks?**
+   Plotly's short format writes billions as "G" (giga). Custom round ticks with B/M/K are clear to business users.
+
+7. **Why keep styling in a separate `charts.py`?**
+   Separation of concerns: the look can change in one place, and `app.py` stays simple and readable.
+
+8. **What bug did a screenshot catch that tests did not?**
+   Dollar amounts in the summary turned into a LaTeX formula, because markdown treats text between two `$` as maths. Escaping `$` fixed it. Lesson: always look at the rendered output.
+
+9. **How do you test a Streamlit UI automatically?**
+   `AppTest` for logic (clicks, inputs, which elements appear, with a fake LLM so it's free), plus screenshots from a headless browser to check what it actually looks like.
+
+---
+
+## Step 10: Rebrand, one question at a time, professional layout
+
+### What we built
+- Renamed the app to **AtliQ Business Insights Copilot**, with the subtitle "Ask questions about AtliQ Hardwares sales, customers, products and markets in plain English." The browser tab, header and README all use the new name.
+- **One question at a time:** if the user asks several questions, the app answers only the first, shows a note ("I answer one question at a time. Please ask the next one separately.") and says which question it answered.
+- **A professional look:**
+  - a fuller custom theme in `.streamlit/config.toml`
+  - a branded header banner
+  - a "How it works" panel (Question → SQL → Safe check → Database → Chart + Summary)
+  - example questions grouped by topic (Sales, Customers, Products, Markets)
+  - a footer: "Built by Nancy · Python, Streamlit, MySQL, Gemini"
+
+### Why we built it this way
+- **The name describes what it does for the user.** "Business Insights Copilot" says *what the user gets* (insights, with help), not *how it is built* ("AI Data Analyst"). The subtitle lists the 4 topics the data covers, so users know what they can ask.
+- **Why answer only one question:**
+  - The app runs exactly **one** SELECT per question. That is a safety rule (the guardrails block multiple statements), and one chart can show only one answer.
+  - Answering only the first is predictable. Merging two questions into one query would give a confusing table or chart.
+- **How it works, in 3 parts:**
+  1. **Prompt rule 13:** answer only the first question. When the user asked several, Gemini also writes one line `-- Answering: <first question>` above the SQL, so the app can show *which* question was answered.
+  2. **The pipeline removes that line** (`split_answering_line()`) and stores it as `answered_question`. The SQL shown and run is clean. Safe either way: the guardrails already remove comments before checking.
+  3. **The UI shows the note** when Gemini reports an "Answering" line, **or** a simple text check (`looks_like_multiple_questions()`) suspects several questions: `?` twice, the word "also", or " and " followed by a question word (what/which/how/show/list…).
+- **Why not every " and "?** "Gross sales by market **and** channel" is **one** question. Flagging every "and" would show the note wrongly all the time, so " and " counts only when a new question word follows it. Two signals (the text check plus Gemini's own report) are better than one.
+- **Charts and the summary use the answered question**, so the chart title matches what is shown, not the whole two-question text.
+- **Professional layout choices:**
+  - **Banner:** dark-blue gradient with white text (high contrast), the same teal accent as the KPI card, and three trust badges (Read-only, SQL guardrails, Cached answers). They show the safety work at first glance.
+  - **"How it works" is collapsed by default.** First-time users and interviewers can open it; regular users are not slowed down. It shows the whole architecture in 5 steps.
+  - **Grouped examples** teach users what kind of questions work, one topic at a time. There are 8 examples now, 2 per topic.
+  - **Theme in `config.toml`, not CSS hacks.** Streamlit's own theme options (colours, borders, rounded corners, sidebar colours, table header colour) are stable across updates. Custom HTML is used only for the banner, the flow, the KPI card and the footer.
+  - **All page HTML lives in `src/ui.py`**, next to the chart styling in `src/charts.py`, so `app.py` stays readable.
+
+### Files changed
+| File | Action |
+|---|---|
+| `app.py` | New name/tab title, banner, "How it works", grouped sidebar examples, multiple-question note, footer |
+| `src/ui.py` | Created – `banner_html()`, `how_it_works_html()`, `footer_html()`, app name and subtitle |
+| `src/questions.py` | Created – `looks_like_multiple_questions()` |
+| `src/prompts.py` | Rule 13 (answer only the first question + optional `-- Answering:` line); rule 3 allows that one comment |
+| `src/pipeline.py` | `split_answering_line()`; result now has `answered_question` (also after a retry) |
+| `.streamlit/config.toml` | Fuller theme: borders, rounded corners, link colour, table header, sidebar colours, chart colours |
+| `README.md` | New title and subtitle |
+| `PROJECT_JOURNAL.md` | Added this Step 10 section (the journal's own title is kept, to keep history unchanged) |
+
+### Changes and reasons
+- **The multiple-question rule asks Gemini to name the answered question.** Why: the request was to "return the first question". The output must stay SQL only, so a SQL comment line is the safe way to carry it; the pipeline removes it before display. Learned: a structured, easy-to-parse convention (`-- Answering:`) is more reliable than asking the model for free text.
+- **Smarter " and " detection than a plain substring.** Why: avoid false notes on normal single questions. Tested with 8 sentences (all pass), including "sales by market and channel" (correctly *not* flagged).
+- **New example questions** ("customers on each platform", "top products by quantity", "sales by region"), so each topic group has 2.
+- **"How it works" cards resized to fit in one row.** The first screenshot showed the 5th card wrapping alone onto a second line. Fixed by letting cards shrink (they still wrap on small screens).
+
+### Problems I hit and how I fixed them
+- **The scripted edit broke `app.py` again** (a `\n` became a real line break, the same as in Step 9). Caught at once by `py_compile`. Fixed by hand. Lesson: compile-check after automated edits; for strings with `\n`, edit by hand.
+- **Checking the theme keys.** `streamlit config show` listed the theme options this version (1.65) supports, so `config.toml` uses only valid keys (e.g. `baseRadius`, `borderColor`, `[theme.sidebar]`).
+- **Testing rule 13 with only one real Gemini call.** Asked "What were total gross sales in FY2021? Also, which market had the most customers?". Gemini (flash-lite) returned `-- Answering: What were total gross sales in FY2021?` and one SELECT, which passed the guardrails. Everything else was tested with a fake Gemini (free).
+
+### Likely interview questions
+1. **What happens if a user asks two questions at once?**
+   The model answers only the first (a prompt rule), names it in a `-- Answering:` comment line, and the app shows a note asking the user to ask the next one separately.
+
+2. **Why not answer both?**
+   The app runs exactly one read-only SELECT per question for safety, and one chart can show one answer clearly. Combining questions would make results confusing.
+
+3. **How do you detect multiple questions?**
+   Two signals: Gemini reports when it answered only the first, and a simple text check looks for two question marks, "also", or "and" followed by a new question word.
+
+4. **Why not flag every "and"?**
+   Many single questions contain "and" ("sales by market and channel"). Flagging all of them would show the note wrongly and annoy users.
+
+5. **Isn't a SQL comment from the LLM a security risk?**
+   No. The pipeline removes that line before running anything, and the guardrails remove all comments before checking keywords. The database user is read-only anyway.
+
+6. **Why put the theme in `config.toml` instead of custom CSS?**
+   It is Streamlit's official, stable way to style the app. CSS hacks can break when Streamlit updates its HTML.
+
+7. **What is the purpose of the "How it works" panel?**
+   It explains the architecture in 5 steps (Question → SQL → Safe check → Database → Chart + Summary) and builds trust by showing the safety layers. It is collapsed so it does not distract regular users.
+
+8. **Why group the example questions by topic?**
+   It shows users what the data can answer (sales, customers, products, markets) and gives a quick start in each area.
+
+9. **How did you keep the code clean while adding so much UI?**
+   Separation of concerns: `app.py` decides *what* to show; `src/ui.py` (page HTML), `src/charts.py` (charts) and `src/questions.py` (text checks) handle the details.
+
+---
+
+## Step 11: Multiple questions – change of plan (hint instead of auto-detection)
+
+### What we built
+- **Removed** the automatic multiple-question detection (`src/questions.py`) and its info note.
+- **Added** a small fixed hint under the question box: "💡 Tip: ask one question at a time for the best answer."
+- **Kept** prompt rule 13 (if several questions are asked, answer only the first), and made it clear that a comparison is **one** question.
+
+### Why we built it this way
+- **Auto-detection gave false alarms on single questions** like "Compare FY2021 and FY2022". A note saying "I answer one question at a time" on a perfectly normal question confuses users and makes the app look wrong. Guessing from text (`and`, `also`, two `?`) can never be fully right, because the same words appear in single questions.
+- **A clear, fixed hint is simpler and more reliable:**
+  - It is always correct: it gives advice and does not make claims about *this* question.
+  - There is no logic to get wrong and nothing to maintain or test.
+  - It sets expectations *before* the user asks, instead of correcting them after.
+- **The prompt rule stays as a safety net.** If someone still asks two questions, Gemini answers the first (one SELECT, one chart), and the chart title shows which question was answered (`answered_question`).
+- **Comparison = one question (added to rule 13).** A check showed the text detector did *not* flag "Compare FY2021 and FY2022", so the false alarm most likely came from **Gemini**: it read "FY2021 and FY2022" as two questions and added the `-- Answering:` line. That is worse than a wrong note, because it would answer **only FY2021**. The rule now says that comparisons and lists inside one request ("Compare FY2021 and FY2022", "sales by market and channel", "top 5 customers and their markets") are a single question and must be answered fully.
+
+### Files changed
+| File | Action |
+|---|---|
+| `app.py` | Removed the detection note and its import; added the fixed tip under the question box; chart/summary still use `answered_question` |
+| `src/questions.py` | Deleted (no longer used) |
+| `src/prompts.py` | Rule 13: comparisons/lists in one request count as ONE question; the "Answering" line only for really separate questions |
+| `PROJECT_JOURNAL.md` | Added this Step 11 section (Step 10 kept as written, for history) |
+
+### Changes and reasons
+- **What changed:** auto-detection plus note → a fixed hint. **Why:** false alarms on normal single questions. **What I learned:** a heuristic that is sometimes wrong in front of users can be worse than no feature. When a guess can't be reliable, give clear guidance instead (simple > clever).
+- **What changed:** rule 13 defines what "one question" means. **Why:** without a definition, the model split a comparison into two questions and would answer only half of it. **What I learned:** prompt rules need examples of the edge cases, not just the main case.
+
+### Problems I hit and how I fixed them
+- **Finding the real source of the false alarm.** Testing the text detector on "Compare FY2021 and FY2022" returned `False`, which pointed at Gemini's `-- Answering:` line instead, a hidden correctness bug (half an answer). Fixed in the prompt.
+- **Verified with 2 real Gemini calls (flash-lite):**
+  - "Compare gross sales in FY2021 and FY2022" → one query returning **both** years side by side, no "Answering" line. ✅
+  - "What were total gross sales in FY2021? Which market had the most customers?" → `-- Answering: What were total gross sales in FY2021?` plus one SELECT. ✅ (the rule still works for real double questions)
+- UI tested with a fake Gemini: the tip is shown, no info note appears on any question, and charts still render. All 18 guardrail tests pass.
+
+### Likely interview questions
+1. **Why did you remove the automatic multiple-question detection?**
+   It gave false alarms on normal single questions like "Compare FY2021 and FY2022". A wrong warning confuses users, so a fixed hint is simpler and always correct.
+
+2. **Isn't removing a feature a step backwards?**
+   No. A feature that is often wrong hurts trust more than it helps. The prompt rule still handles double questions safely; the hint guides users up front.
+
+3. **What was the hidden bug you found?**
+   The model treated "Compare FY2021 and FY2022" as two questions and would answer only FY2021. I fixed it by defining in the prompt that a comparison is one question, with examples.
+
+4. **How did you find where the false alarm came from?**
+   I tested the text detector on the exact sentence. It returned False, so the alarm had to come from the model's "Answering" line. Then I confirmed the fix with a real call.
+
+5. **How do you write better prompt rules?**
+   Define the terms and include edge-case examples ("Compare FY2021 and FY2022 is ONE question"), then test the exact cases that failed.
