@@ -108,3 +108,57 @@ My learning and interview log. One section per step. Old entries are never delet
 
 4. **Why not commit the `venv` folder?**
    It is large, specific to one computer and OS, and can be rebuilt any time with `pip install -r requirements.txt`.
+
+---
+
+## Step 3: MySQL connection
+
+### What we built
+- `src/db.py`: connects to MySQL using settings from `.env`, and can run any SQL and return a pandas DataFrame.
+- `test_db.py`: a one-command check (`python test_db.py`) that reads row counts from both databases.
+
+### Why we built it this way
+- **What an engine is.** A SQLAlchemy *engine* is the app's single entry point to the database. It knows how to connect (driver, host, user, database) and keeps a *pool* of open connections to reuse, so each query does not pay the cost of a fresh login.
+- **Why SQLAlchemy.** It gives one standard way to connect and run SQL, whatever the database. pandas works with it directly (`pd.read_sql`). PyMySQL is the driver underneath that talks to MySQL.
+- **`URL.create` instead of an f-string URL.** A password with `@`, `:`, `/` or `#` would break a hand-built `mysql+pymysql://user:pass@host/db` string. `URL.create` escapes these characters safely.
+- **`get_engine()` is cached (`@lru_cache`).** The engine is built once and reused. Building one per query would waste time and open too many connections.
+- **`pool_pre_ping=True`.** Checks that a pooled connection is still alive before using it, which avoids "MySQL server has gone away" errors after idle time.
+- **`with engine.connect()`.** The connection is always returned to the pool, even if the query fails.
+- **`text(sql)`.** Marks a plain string as SQL for SQLAlchemy 2.x, which no longer accepts raw strings.
+- **Fully-qualified names (`gdb041.dim_customer`, `gdb056.gross_price`).** The data is split across two databases on the same MySQL server. The engine's default database is `gdb041`. Writing `database.table` lets one connection read from both, and makes every query clear about where its data comes from.
+- **No password in output.** A missing setting is reported by its *name* only. SQLAlchemy also masks the password (`***`) when it shows a URL.
+
+### Files changed
+| File | Action |
+|---|---|
+| `src/db.py` | Created – `get_engine()`, `run_query()`, `test_connection()` |
+| `test_db.py` | Created – runs `test_connection()` |
+| `PROJECT_JOURNAL.md` | Added this Step 3 section |
+
+### Changes and reasons
+- None to earlier files.
+
+### Problems I hit and how I fixed them
+- First test run stopped with `Missing settings in .env: DB_USER, DB_PASSWORD`, because `.env` still had empty values. Fix: fill in the real values in `.env`, save it, then run `python test_db.py` again. (The check exists so this error is clear instead of a confusing MySQL login error.)
+
+### Likely interview questions
+1. **What is a SQLAlchemy engine?**
+   It is the object that manages database connections. It holds the connection details and a pool of reusable connections. You create it once per app.
+
+2. **Why use a connection pool?**
+   Opening a new database connection is slow. A pool keeps a few connections open and reuses them, so queries are faster and the server is not overloaded.
+
+3. **Why `URL.create` instead of writing the connection string yourself?**
+   Special characters in a password (like `@` or `#`) break a hand-written URL. `URL.create` escapes them correctly.
+
+4. **Why cache `get_engine()`?**
+   So only one engine exists for the whole app. Creating many engines would create many pools and waste connections.
+
+5. **Why use `database.table` names?**
+   Our tables live in two databases (`gdb041` and `gdb056`) on one server. Fully-qualified names let one connection query both, and even join across them, without switching databases.
+
+6. **How do you keep the password safe in this code?**
+   It is read from `.env` (git-ignored), never hard-coded, never printed. Error messages only name missing variables, not their values.
+
+7. **What does `pool_pre_ping` do?**
+   Before handing out a pooled connection, SQLAlchemy runs a tiny check. If the connection has died (for example after a timeout), it reconnects instead of failing the query.
