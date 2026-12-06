@@ -162,3 +162,76 @@ My learning and interview log. One section per step. Old entries are never delet
 
 7. **What does `pool_pre_ping` do?**
    Before handing out a pooled connection, SQLAlchemy runs a tiny check. If the connection has died (for example after a timeout), it reconnects instead of failing the query.
+
+---
+
+## Step 4: Schema grounding and prompt design
+
+### What we built
+- `src/schema.py` reads every table, column and data type in `gdb041` and `gdb056` and turns them into short text for the LLM.
+- `src/prompts.py` holds the system prompt: the schema plus AtliQ's business rules.
+- `src/llm.py` sends a question to Gemini and gets back one clean MySQL query. `test_llm.py` runs the full flow: question → SQL → MySQL → result.
+
+### Why we built it this way
+- **Schema grounding.** An LLM does not know our database. If we only send the question, it guesses table and column names and writes SQL that fails. We "ground" it by putting the real schema in the prompt, e.g. `gdb041.dim_customer(customer varchar, market varchar, ...)`. Now it can only use names that really exist.
+- **Schema read from `information_schema.columns`, not typed by hand.** It is MySQL's built-in list of all columns, so the prompt always matches the real database, even if tables change.
+- **Cached schema (`@lru_cache`).** The schema rarely changes, so we read it once per run instead of before every question.
+- **The LLM never sees raw data, only names and types:**
+  - *Privacy:* customer names, prices and sales stay on our server. Only the structure goes to Google.
+  - *Size:* the schema is about 1 KB. The data is millions of rows and would never fit in a prompt (and would cost a lot).
+  - *Accuracy:* MySQL does the maths exactly. LLMs are bad at adding up big tables, but good at writing SQL that does it.
+- **Business rules in the prompt.** Some knowledge is not in the schema:
+  - AtliQ's fiscal year runs **Sep → Aug** (FY2021 = Sep 2020 – Aug 2021). `fact_sales_monthly` has only a `date`, so the model must compute `YEAR(DATE_ADD(date, INTERVAL 4 MONTH))`. Adding 4 months moves September into the next calendar year.
+  - Gross sales = `sold_quantity * gross_price`, joined on **product_code AND fiscal_year**, because prices change every year.
+  - Fully-qualified names, because the data spans two databases.
+  - A fixed "Cannot answer" query, so the model does not invent columns when the data does not exist.
+  - Output only SQL, so we can run it directly.
+- **Why `LIMIT 100`.** It protects the app from a query that returns millions of rows (slow, memory-heavy, unreadable). A person can only read a small table anyway. Single totals return one row, so they do not need it.
+- **`temperature=0`.** It makes the output as predictable as possible. For SQL we want the same correct answer every time, not creativity.
+- **`clean_sql()`.** Models sometimes wrap SQL in ```` ```sql ```` fences. We strip them (and a trailing `;`) so MySQL gets plain SQL.
+- **`{schema}` filled at run time.** Importing `prompts.py` does not hit the database. The schema is added only when a question is asked.
+
+### Files changed
+| File | Action |
+|---|---|
+| `src/schema.py` | Created – `get_schema_text()` (cached) |
+| `src/prompts.py` | Created – `SQL_SYSTEM_PROMPT`, `get_sql_system_prompt()` |
+| `src/llm.py` | Created – `get_client()`, `clean_sql()`, `generate_sql()` |
+| `test_llm.py` | Created – 2 test questions, end to end |
+| `.env.example` | Added `GEMINI_MODEL` |
+| `PROJECT_JOURNAL.md` | Added this Step 4 section |
+
+### Changes and reasons
+- **Default model changed from `gemini-2.5-flash` to `gemini-3.5-flash`.** Why: Google returned `404 NOT_FOUND – model is no longer available to new users`. What I learned: LLM model names get retired, so the model must be a setting (`GEMINI_MODEL` in `.env`), not hard-coded. Then switching is a one-line config change, not a code change.
+
+### Problems I hit and how I fixed them
+- **404 from Gemini on `gemini-2.5-flash`.** Fixed by listing the models my key can use (`client.models.list()`) and switching to `gemini-3.5-flash`. The old model still appeared in the list but was blocked for new keys, so being listed does not mean it is usable.
+- **Results checked against known numbers.** Customers per market add up to 209, the same as `SELECT COUNT(*) FROM gdb041.dim_customer` in Step 3. FY2021 gross sales ≈ 1.66 billion (pandas shows it as `1.664639e+09`, scientific notation; to format later in the UI).
+
+### Likely interview questions
+1. **What is schema grounding?**
+   Giving the LLM the real table and column names (and types) in the prompt, so it writes SQL that matches our actual database instead of guessing.
+
+2. **Why don't you send the actual data to the LLM?**
+   Privacy (business data stays on our server), size (data is far too big for a prompt) and accuracy (the database calculates totals exactly, while LLMs make arithmetic mistakes).
+
+3. **How does the model know AtliQ's fiscal year?**
+   It can't know it from the schema, so we write it as a business rule in the system prompt, with the exact formula `YEAR(DATE_ADD(date, INTERVAL 4 MONTH))`.
+
+4. **Why join gross_price on both product_code and fiscal_year?**
+   A product has a different price each year. Joining on product only would match every year's price and multiply the sales wrongly.
+
+5. **Why add LIMIT 100?**
+   To stop huge result sets that would make the app slow or crash, and because a user can only read a small table anyway.
+
+6. **Why temperature 0?**
+   It makes the model's output as predictable and repeatable as possible. For SQL we want correctness, not variety.
+
+7. **What happens if the user asks something the data can't answer?**
+   The prompt tells the model to return a fixed query, `SELECT 'Cannot answer from available data' AS message`, instead of inventing columns.
+
+8. **What is the difference between a system prompt and the user message?**
+   The system prompt sets fixed instructions and context (schema, rules) for every request. The user message is the changing question.
+
+9. **How would you handle the LLM provider retiring a model?**
+   Keep the model name in configuration (`.env`), not in code, so it can be switched without a code change, and test after switching.
