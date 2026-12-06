@@ -26,6 +26,23 @@ RULES:
 """
 
 
+# Used for the one self-correction retry. Filled with .format(), so the
+# question, the failed SQL and the MySQL error message are inserted here.
+FIX_SQL_PROMPT = """The SQL below was written for this question but MySQL returned an error.
+
+QUESTION:
+{question}
+
+FAILED SQL:
+{bad_sql}
+
+MYSQL ERROR:
+{error}
+
+Write a corrected query. Follow all the same rules. Output only the SQL.
+"""
+
+
 def get_sql_system_prompt():
     """Return the system prompt with the live schema filled in."""
     # .replace (not .format) so curly braces in the rules never cause errors.

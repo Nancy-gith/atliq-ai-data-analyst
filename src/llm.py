@@ -8,7 +8,7 @@ from dotenv import load_dotenv
 from google import genai
 from google.genai import types
 
-from src.prompts import get_sql_system_prompt
+from src.prompts import FIX_SQL_PROMPT, get_sql_system_prompt
 
 load_dotenv()
 
@@ -35,11 +35,11 @@ def clean_sql(text):
     return text.strip().rstrip(";").strip()
 
 
-def generate_sql(question):
-    """Send the question (plus schema and rules) to Gemini and return clean SQL."""
+def ask_gemini(message):
+    """Send one message (with the schema + rules as system prompt), return clean SQL."""
     response = get_client().models.generate_content(
         model=MODEL,
-        contents=question,
+        contents=message,
         config=types.GenerateContentConfig(
             system_instruction=get_sql_system_prompt(),
             temperature=0,  # 0 = most predictable output, best for SQL
@@ -48,3 +48,14 @@ def generate_sql(question):
     if not response.text:
         raise RuntimeError("Gemini returned an empty response.")
     return clean_sql(response.text)
+
+
+def generate_sql(question):
+    """Turn a plain-English question into SQL."""
+    return ask_gemini(question)
+
+
+def fix_sql(question, bad_sql, error):
+    """Show Gemini its failed SQL and the MySQL error, and ask for a corrected query."""
+    message = FIX_SQL_PROMPT.format(question=question, bad_sql=bad_sql, error=error)
+    return ask_gemini(message)
