@@ -1,0 +1,8 @@
+streamlit
+sqlalchemy
+pymysql
+pandas
+plotly
+python-dotenv
+google-genai
+cryptography

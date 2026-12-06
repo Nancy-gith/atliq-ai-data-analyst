@@ -1,0 +1,13 @@
+# Secrets
+.env
+.streamlit/secrets.toml
+
+# Python
+venv/
+__pycache__/
+
+# Data files (never commit raw data or dumps)
+*.sql
+*.csv
+*.xlsx
+data/
