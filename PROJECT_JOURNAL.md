@@ -765,3 +765,92 @@ My learning and interview log. One section per step. Old entries are never delet
 
 5. **How do you write better prompt rules?**
    Define the terms and include edge-case examples ("Compare FY2021 and FY2022 is ONE question"), then test the exact cases that failed.
+
+---
+
+## Step 12: README and pre-publish safety check
+
+### What we built
+- A full `README.md` for **AtliQ Business Insights Copilot**: screenshots (home, KPI, trend, bar), a one-line pitch, features, a Mermaid architecture diagram, why the LLM writes SQL, safety layers, tech stack, setup, example questions, limitations, future improvements and a link to this journal.
+- A safety check before publishing: secrets in the files and in the git history, data files, and OS junk files.
+
+### Why we built it this way
+- **The README is the project's front page.** Recruiters and reviewers read it first, often for under a minute. So the screenshots and the one-line pitch come first, then the details for anyone who wants to run it.
+- **Screenshots first:** the home screen, then the three answer types (KPI, line, bar) side by side in a table, so the whole app is visible at a glance.
+- **Mermaid diagram:** GitHub draws it automatically from text, so it stays editable and versioned (no image to redraw). It shows the full flow, including the blocked path and the one-retry loop.
+- **"Why the LLM writes SQL" as a table (size, accuracy, privacy):** this is the key design decision and a likely interview question, so it is stated clearly and honestly, including that the optional summary sees up to 30 rows of the final result.
+- **The dataset note is prominent (a warning box):** the data belongs to the Codebasics course. Saying clearly that it is *not included*, and where it comes from, respects their ownership and explains why the repo has no data.
+- **Setup uses placeholders only** (`<strong-password>`, `<your-username>`): no real secrets ever appear in the README.
+- **Limitations and future improvements are honest.** Showing known limits (quota, speed, one question at a time, no follow-ups) shows judgement, not weakness.
+
+### Files changed
+| File | Action |
+|---|---|
+| `README.md` | Rewritten – full project README with screenshots and a Mermaid diagram |
+| `.gitignore` | Added `desktop.ini`, `Thumbs.db`, `.DS_Store` (OS junk files) |
+| `PROJECT_JOURNAL.md` | Added this Step 12 section |
+
+### Changes and reasons
+- **`.gitignore` now ignores OS files.** Why: the check found `photos/desktop.ini`, a hidden Windows/OneDrive settings file that has nothing to do with the project. It was not committed yet, so ignoring it is enough. Learned: check what is *actually* in the folder before the first commit, not just what you created.
+
+### Problems I hit and how I fixed them
+- **How the secret scan worked (without printing secrets):** a script read the real API key and password from `.env` and searched every project file for those exact values, printing only file names. It also searched for anything shaped like a Google API key (`AIza…`) and password-like settings. It also decompressed git's stored objects with Python (no git commands) to check the commit history.
+- **Results:**
+  - The API key appears **nowhere** except `.env`, in neither the files nor the git history. ✅
+  - No data files (`.csv/.sql/.xlsx`, `data/`). ✅
+  - Old versions of `.env.example` in git history have **empty** values. ✅
+- **False alarms, and how I checked them:**
+  - `.env.example`: the pattern read across a line break; the value is empty.
+  - `src/db.py`: it matched the code `password=os.getenv(...)`, which reads the value; it does not contain it.
+  - The journal "contained" the DB password: the password is a short, common word, and that same word appears in an interview question in this journal (not as a password). Checked by printing the line with the word masked.
+- **Lesson and to-do:** a short, common password can be guessed, and it also makes secret scans noisy. **To do: change the MySQL password to a long, unique one** (and update `.env`). The read-only user limits the damage, but a strong password is still basic hygiene.
+
+### Likely interview questions
+1. **What makes a good README for a portfolio project?**
+   A clear one-line pitch and screenshots first, then features, architecture, setup steps, limitations and next steps. A reviewer should understand the project in under a minute.
+
+2. **Why use a Mermaid diagram instead of an image?**
+   It is text, so it lives in the repo, shows up in diffs and is easy to update. GitHub draws it automatically.
+
+3. **Why isn't the dataset in your repo?**
+   It belongs to the Codebasics course, so I don't redistribute it. The README explains where to get it, and `.gitignore` blocks data files so they can't be committed by accident.
+
+4. **How did you make sure no secrets were committed?**
+   Secrets live only in a git-ignored `.env`. Before publishing, a script searched every file *and* the git history for the actual key and password values, printing only file names.
+
+5. **Why check git history and not just the current files?**
+   Deleting a secret from a file doesn't remove it from earlier commits. Anyone who clones the repo can see old versions. A leaked key must be rotated (replaced).
+
+6. **Why list limitations in the README?**
+   It is honest, sets correct expectations, and shows I understand the trade-offs (quota, speed, ambiguity) and know what to improve next.
+
+---
+
+## Step 13: README clone link
+
+### What we built
+- Replaced the placeholder `<your-username>` in the README clone command with my GitHub username, **Nancy-gith**. The command is now `git clone https://github.com/Nancy-gith/atliq-ai-data-analyst.git`.
+
+### Why we built it this way
+- A placeholder in a public README looks unfinished, and the command fails if someone copies it. A real link lets visitors clone the project in one step.
+- The username is public information (it is in every GitHub URL), so it is safe to put in the README, unlike secrets.
+
+### Files changed
+| File | Action |
+|---|---|
+| `README.md` | `<your-username>` → `Nancy-gith` (1 place: the clone command) |
+| `PROJECT_JOURNAL.md` | Added this Step 13 section |
+
+### Changes and reasons
+- Placeholder → real username. Why: make the setup steps copy-paste ready before publishing.
+
+### Problems I hit and how I fixed them
+- None. Checked afterwards that no `<your-username>` placeholder is left in the README.
+- To remember: the repository on GitHub must be named exactly `atliq-ai-data-analyst` under `Nancy-gith`, or the clone link will not work.
+
+### Likely interview questions
+1. **Why check the README's commands before publishing?**
+   Visitors copy them as they are. A placeholder or a wrong repo name breaks the first step of setup and gives a poor first impression.
+
+2. **What is safe to put in a public README, and what is not?**
+   Safe: usernames, repo links, setup steps with placeholders. Never: API keys, passwords, or private data. Those stay in a git-ignored `.env`.

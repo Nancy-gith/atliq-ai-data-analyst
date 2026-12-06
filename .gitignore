@@ -11,3 +11,8 @@ __pycache__/
 *.csv
 *.xlsx
 data/
+
+# Operating-system files (Windows/OneDrive, macOS)
+desktop.ini
+Thumbs.db
+.DS_Store
