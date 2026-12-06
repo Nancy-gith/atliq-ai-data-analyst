@@ -476,3 +476,80 @@ My learning and interview log. One section per step. Old entries are never delet
 
 10. **What happened when you hit the API rate limit, and what did you learn?**
     The free tier allows 20 requests a day. Hidden library retries made the app wait almost 5 minutes. I limited retries and the wait time, and show a clear "limit reached" message. Lesson: plan for quotas, cache results, and fail fast.
+
+---
+
+## Step 8: Quota handling, read-only user and index
+
+### What we built
+- Made the app quota-friendly: a configurable model (switched to `gemini-3.5-flash-lite`), an **Executive summary** toggle that is OFF by default (1 Gemini call per question instead of 2), caching and fast failure.
+- Confirmed the database safety and speed set-up: the app connects as a read-only MySQL user, `atliq_reader`, and `fact_sales_monthly` has an index on `date`.
+- Explained `GEMINI_MODEL` in `.env.example` with comments.
+
+### Why we built it this way
+- **Free-tier limits.** Gemini's free tier counts requests **per model, per day** (we hit 20/day on the Flash model in Step 7, error `429 RESOURCE_EXHAUSTED`). How we handle it, in 4 layers:
+  1. **Configurable model (`GEMINI_MODEL` in `.env`).** When one model's daily limit is used up, switch to another with a one-line config change, no code change. Flash-Lite models are faster and usually have bigger free limits.
+  2. **Summary toggle, OFF by default.** Each question costs 1 call (the SQL). The summary is an opt-in extra call. This roughly doubles how many questions fit in the daily quota.
+  3. **Cache (1 hour).** Repeated questions cost 0 calls. The answer and the summary are cached **separately**, so switching the summary on for an answer already on screen costs only 1 call, not a whole new answer. Failures are never cached.
+  4. **Fast failure.** At most 2 attempts, a maximum 5 s wait and a 60 s timeout, plus a clear "usage limit reached" message, instead of a frozen-looking app.
+- **Choosing a model without wasting quota.**
+  - `client.models.list()` shows which models the key can use. Listing is free (it is not a generation request).
+  - Clue from the Step 7 error: the quota hit was counted on `gemini-3.6-flash`, although we asked for `gemini-3.5-flash`. So "3.5-flash" is served by 3.6, and both share one daily limit. A **different** model (a Flash-Lite) has its own fresh limit.
+  - Tested with only 2 calls: (1) a tiny "Reply OK" call to check access, (2) one real SQL question to check quality. Flash-Lite wrote correct SQL that followed every rule (customer name, `g.fiscal_year = 2021`, date range) and gave the same answer as Flash (Amazon 224.3M) in 2.5 s.
+- **Read-only MySQL user `atliq_reader` (defence in depth).** Created by me as admin with only:
+  ```sql
+  GRANT SELECT ON gdb041.* TO 'atliq_reader'@'localhost';
+  GRANT SELECT ON gdb056.* TO 'atliq_reader'@'localhost';
+  ```
+  Checked from the app with `SELECT CURRENT_USER()` and `SHOW GRANTS`: connected as `atliq_reader@localhost`, with SELECT on the two databases and nothing else (`USAGE` means "can log in, no other rights"). Now there are 3 independent safety layers: prompt rules → code guardrails → database permissions. Even if bad SQL got past the first two, MySQL itself would refuse to change any data. The password lives only in `.env`, never here.
+- **Index on `fact_sales_monthly(date)` (`idx_date`).** The sales table has **no `fiscal_year` column**, so every fiscal-year question filters with a date range (`date >= '2020-09-01' AND date < '2021-09-01'`, rule 11 from Step 7). Without an index, MySQL reads all 1.4M rows to find the matching dates. With an index on `date`, it can jump straight to the range, like a book index instead of reading every page. This only works because Step 7 changed the SQL to a plain range: `YEAR(DATE_ADD(date…))` would hide the column inside a function, and the index could not be used.
+
+### Files changed
+| File | Action |
+|---|---|
+| `app.py` | Sidebar toggle "Executive summary" (OFF by default); answer and summary cached separately; summary tried once per answer |
+| `src/pipeline.py` | `answer_question(question, with_summary=False)`; new `make_summary()` and `has_real_data()` |
+| `.env.example` | Comments for every setting; explains `GEMINI_MODEL`; example set to `gemini-3.5-flash-lite` |
+| Database (done by me as admin) | User `atliq_reader` (SELECT only on gdb041, gdb056); index `idx_date` on `gdb041.fact_sales_monthly(date)` |
+| `PROJECT_JOURNAL.md` | Added this Step 8 section |
+
+### Changes and reasons
+- **`answer_question()` no longer makes the summary by default.** Why: save quota. The app gets the summary through `make_summary()` only when the toggle is on. Learned: an optional, costly feature should be off by default and cheap to turn on later.
+- **The UI now calls two pipeline functions, not one** (`answer_question`, `make_summary`). Why: so each can be cached on its own. Separation of concerns still holds: the UI still never touches SQL, Gemini or the guardrails directly.
+- **"Tried once" flag for the summary.** Streamlit re-runs the page on every click. Without the flag, a failing summary would call Gemini again on every click. Now it is attempted once per answer.
+
+### Problems I hit and how I fixed them
+- **Daily quota used up on the Flash model.** Switched to `gemini-3.5-flash-lite` (own limit, tested and working). To do: set `GEMINI_MODEL=gemini-3.5-flash-lite` in my local `.env`.
+- **Testing without spending quota.** The toggle test replaced Gemini with a fake function that counts calls (MySQL stayed real). Result: OFF → 1 call; turning ON → +1; re-run → 0; same question again → 0. Learned: *mocking* lets you test app logic for free and gives exact call counts.
+- **Index speed-up was smaller than expected.** The same top-customers query took about 11 s (it was 13.4 s without the index). Why: FY2021 is a large share of the table, and most of the time is spent joining 1.4M rows with `gross_price` and `dim_customer` and grouping. A date index helps most when the range is small (e.g. one month). Possible next steps: indexes on the join columns, or a pre-aggregated summary table.
+
+### Likely interview questions
+1. **How did you deal with LLM API rate limits?**
+   Four layers: a configurable model to switch when one is exhausted, an optional summary (1 call per question by default), a 1-hour cache, and fast failure with a clear message.
+
+2. **Why make the model name a setting?**
+   Models get retired and each has its own quota. With the name in `.env`, switching is a config change, not a code change or redeploy.
+
+3. **How did you pick a model without wasting quota?**
+   Listed the available models (free), used the error details to see which quota was exhausted, then made just 2 test calls on a different model: one to check access, one to check SQL quality.
+
+4. **Why is the summary off by default?**
+   It doubles the API calls per question. Most users need the chart and table; the summary is an opt-in extra.
+
+5. **How do you test an LLM app without calling the LLM?**
+   Mock it: replace the Gemini function with a fake one that returns fixed output and counts calls. It is free, fast and repeatable, and it tests the app's logic exactly.
+
+6. **What is defence in depth in your app?**
+   Three independent layers: prompt rules ask for SELECT only, code guardrails block unsafe SQL, and the MySQL user `atliq_reader` only has SELECT permission. Even if one layer fails, data cannot be changed.
+
+7. **Why give the app a read-only user instead of root?**
+   Principle of least privilege: give each account only the rights it needs. The app only reads, so it should not be able to write, drop tables or create users, even by accident.
+
+8. **Why add an index on `date`?**
+   The sales table has no `fiscal_year` column, so every fiscal-year question filters by a date range. An index lets MySQL find that range directly instead of scanning all 1.4M rows.
+
+9. **Why does `WHERE YEAR(date) = 2021` not use the index?**
+   The index stores raw `date` values. Wrapping the column in a function means MySQL must compute it for every row, so it cannot jump to a range. A plain range (`date >= … AND date < …`) can use the index.
+
+10. **The index helped less than expected. Why?**
+    The date range covers a large part of the table, and most of the time goes into joins and grouping. Indexes help most when they filter out most rows. Further gains would come from indexes on join columns or a pre-aggregated table.

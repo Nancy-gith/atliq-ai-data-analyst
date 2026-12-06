@@ -1,14 +1,15 @@
 """AtliQ AI Data Analyst: Streamlit UI. Run: streamlit run app.py
 
 The UI only collects the question and shows the answer.
-All the real work happens in one call: answer_question() in src/pipeline.py.
+All the real work happens in src/pipeline.py: answer_question() for the answer,
+and make_summary() for the optional executive summary (cached separately).
 """
 
 import plotly.express as px
 import streamlit as st
 
 from src.formatter import choose_format, human_number, pretty_label
-from src.pipeline import answer_question
+from src.pipeline import answer_question, make_summary
 
 EXAMPLE_QUESTIONS = [
     "Total gross sales in FY2021",
@@ -35,7 +36,9 @@ class AnswerNotCached(Exception):
 
 @st.cache_data(ttl=3600, show_spinner=False)  # keep answers for 1 hour
 def cached_answer(question):
-    result = answer_question(question)
+    # No summary here: it is cached separately below, so turning the summary
+    # toggle on later costs only 1 extra call, not a whole new answer.
+    result = answer_question(question, with_summary=False)
     if result["error"]:
         # Don't keep a failure for an hour: it may work on the next try.
         raise AnswerNotCached(result)
@@ -48,6 +51,20 @@ def get_answer(question):
         return cached_answer(question)
     except AnswerNotCached as exc:
         return exc.result
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def cached_summary(question, df):
+    # If make_summary raises an error, nothing is cached, so it can be tried again later.
+    return make_summary(question, df)
+
+
+def get_summary(question, df):
+    """Summary bullets, or None if it failed (skipped quietly)."""
+    try:
+        return cached_summary(question, df)
+    except Exception:
+        return None
 
 
 # ---------- Session state ----------
@@ -67,6 +84,9 @@ def use_example(text):
 
 # ---------- Sidebar: example questions ----------
 with st.sidebar:
+    # OFF by default: each question then uses 1 Gemini call instead of 2 (saves free quota).
+    st.toggle("Executive summary", value=False, key="want_summary",
+              help="Adds a 3-bullet summary for managers. Uses 1 extra AI request per question.")
     st.header("Example questions")
     for example in EXAMPLE_QUESTIONS:
         st.button(example, on_click=use_example, args=(example,), width="stretch")
@@ -154,7 +174,14 @@ if result:
     elif df is not None:
         show_data(df)
 
-        # Executive summary: only shown if it worked (it is skipped quietly otherwise).
-        if result.get("summary"):
+        # Executive summary: only when the toggle is ON (1 extra Gemini call).
+        # Tried once per answer, so page re-runs don't keep calling Gemini.
+        if st.session_state.want_summary and not result.get("summary_tried"):
+            with st.spinner("Writing summary..."):
+                result["summary"] = get_summary(result["question"], df)
+            result["summary_tried"] = True
+
+        # Shown only if it worked (it is skipped quietly otherwise).
+        if st.session_state.want_summary and result.get("summary"):
             st.subheader("Executive summary")
             st.markdown("\n".join(f"- {bullet}" for bullet in result["summary"]))

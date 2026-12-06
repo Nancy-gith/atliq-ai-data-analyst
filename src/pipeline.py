@@ -13,20 +13,31 @@ def short_error(exc):
     return str(getattr(exc, "orig", exc))
 
 
+def has_real_data(df):
+    """True if the result has rows worth summarising (not empty, not a "Cannot answer" message)."""
+    return df is not None and not df.empty and list(df.columns) != ["message"]
+
+
+def make_summary(question, df):
+    """Return 3 summary bullets (1 Gemini call). Raises an error if it fails."""
+    return summarize(question, df)
+
+
 def add_summary(result):
     """Add an executive summary if there is real data. If it fails, skip it quietly."""
-    df = result["dataframe"]
-    if df is None or df.empty or list(df.columns) == ["message"]:
-        return  # nothing worth summarising
+    if not has_real_data(result["dataframe"]):
+        return
     try:
-        result["summary"] = summarize(result["question"], df)
+        result["summary"] = make_summary(result["question"], result["dataframe"])
     except Exception:
         result["summary"] = None  # the answer is still useful without a summary
 
 
-def answer_question(question):
+def answer_question(question, with_summary=False):
     """Answer a question and return a dict:
     question, sql, dataframe, error, retried (True/False), summary (list of bullets or None).
+
+    with_summary=False (default) uses 1 Gemini call; True adds 1 more for the summary.
     """
     result = {"question": question, "sql": None, "dataframe": None,
               "error": None, "retried": False, "summary": None}
@@ -48,7 +59,8 @@ def answer_question(question):
     # 3. Run it.
     try:
         result["dataframe"] = run_query(sql)
-        add_summary(result)
+        if with_summary:
+            add_summary(result)
         return result
     except Exception as exc:
         first_error = short_error(exc)
@@ -70,7 +82,8 @@ def answer_question(question):
 
     try:
         result["dataframe"] = run_query(sql)
-        add_summary(result)
+        if with_summary:
+            add_summary(result)
     except Exception as exc:
         result["error"] = f"Query failed after one retry: {short_error(exc)}"
     return result
