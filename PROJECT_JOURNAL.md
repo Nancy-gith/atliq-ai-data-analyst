@@ -854,3 +854,41 @@ My learning and interview log. One section per step. Old entries are never delet
 
 2. **What is safe to put in a public README, and what is not?**
    Safe: usernames, repo links, setup steps with placeholders. Never: API keys, passwords, or private data. Those stay in a git-ignored `.env`.
+
+---
+
+## Step 14: First push to GitHub
+
+### What we built
+- Committed the README, the screenshots, the `.gitignore` update and the journal (`Add README and screenshots`).
+- Connected the project to GitHub (`origin` = `https://github.com/Nancy-gith/atliq-ai-data-analyst.git`) and pushed the `main` branch. The project is now online.
+
+### Why we built it this way
+- **Check before committing, not after.** Before the commit I looked at `git status` and the full list of tracked files (`git ls-files`), and confirmed with `git check-ignore` that `.env`, `venv/`, `__pycache__/` and `desktop.ini` are ignored and no data files are tracked. Once something is pushed, it is public and stays in the history.
+- **`git push -u origin main`:** `-u` links my local `main` to GitHub's `main`, so later I can just type `git push` / `git pull`.
+
+### Files changed
+| File | Action |
+|---|---|
+| Git repo | Commit `406ef6e` (7 files: README, journal, `.gitignore`, 4 screenshots); remote `origin` added; `main` pushed |
+| `PROJECT_JOURNAL.md` | Added this Step 14 section (to be committed in the next commit) |
+
+### Changes and reasons
+- None to the code. This step publishes the project.
+
+### Problems I hit and how I fixed them
+- **No sign-in was needed.** Git Credential Manager on Windows already had a saved GitHub login. (If it asks in the future: a browser window opens; sign in to GitHub and authorise "Git Credential Manager". Never paste a password or token into the chat or the code.)
+- **"LF will be replaced by CRLF" warnings** are only Windows line-ending notices, not errors.
+
+### Likely interview questions
+1. **What do you check before your first push?**
+   `git status` and `git ls-files`, to make sure no secrets (`.env`), virtual environments or data files are included, and `git check-ignore` to confirm the ignore rules work.
+
+2. **What does `git push -u origin main` do?**
+   It uploads my `main` branch to the remote called `origin` (GitHub), and `-u` sets it as the default upstream, so later a plain `git push` or `git pull` works.
+
+3. **What is a remote?**
+   A named link to a copy of the repository on another server. `origin` is the usual name for the main one, here on GitHub.
+
+4. **How does Git log in to GitHub on Windows?**
+   Through Git Credential Manager: it opens a browser sign-in once and stores the login securely, so I never type passwords into the terminal.
